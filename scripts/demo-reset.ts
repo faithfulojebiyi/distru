@@ -6,6 +6,8 @@
 //   3. runs a restock for one warehouse and approves it, so there's an executed proposal with its audit trail
 //   4. has that vendor reply with a partial shipment, so the vendor-reply loop leaves a proposal waiting
 //   5. starts a restock for a second warehouse and leaves it waiting for approval
+//   6. an MCP client (as Claude Code would) proposes a PO over the $25,000 cap, which policy denies
+//   7. runs the eval suite offline ($0) and saves the results, so Observe → Evals shows a current run
 //
 // Needs `bun run dev` running with ANTHROPIC_API_KEY set. Takes a few minutes and about $1–2 of model calls.
 //
@@ -170,8 +172,20 @@ step(`restock run for ${SECOND}, left waiting for approval`);
 const second = await startRun(SECOND);
 console.log(`  proposed: ${second.title}`);
 
+// 6. Over the cap, from an MCP client: policy denies it before a human sees it (no model calls).
+step('an MCP client proposes a PO over the $25,000 cap');
+const denied = Bun.spawnSync(['bun', 'scripts/demo-denied.ts'], { cwd: `${import.meta.dir}/../apps/agent`, stderr: 'inherit' });
+const deniedResult = denied.success ? (JSON.parse(denied.stdout.toString().trim().split('\n').at(-1) ?? '{}') as Json) : {};
+console.log(denied.success ? `  policy said: ${deniedResult.status}` : '  skipped (the MCP step failed; the rest is ready)');
+
+// 7. A current eval batch for the Evals page (offline replay: no model calls, no spend).
+step('running the evals offline and saving the results (about a minute)');
+const evals = Bun.spawnSync(['bun', 'run', 'evals', '--sink', 'pg'], { cwd: `${import.meta.dir}/../packages/evals`, env: { ...process.env, DATABASE_URL: dbUrl } });
+console.log(`  ${evals.stdout.toString().split('\n').find((l) => l.includes('passed'))?.split('·')[0]?.trim() ?? 'evals did not finish (see `bun run evals`)'}`);
+
 console.log(`
 ✓ ready. Open http://localhost:3050
     executed   ${executed.title}   /approvals/${executed.id}
     waiting    ${second.title}   /approvals/${second.id}
+    denied     PO over the cap, from Claude Code over MCP   /approvals/${deniedResult.proposalId ?? ''}
 `);
