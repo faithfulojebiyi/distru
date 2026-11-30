@@ -15,10 +15,12 @@ export const INBOX_TABS = [
     label: 'Executed',
     statuses: ['approved', 'executing', 'executed'],
   },
+  // Policy denials get their own tab: closed by the rules before a person ever looked, unlike a rejection.
+  { key: 'denied', label: 'Denied by policy', statuses: ['denied'] },
   {
     key: 'closed',
     label: 'Rejected / failed',
-    statuses: ['rejected', 'failed', 'denied'],
+    statuses: ['rejected', 'failed'],
   },
   { key: 'all', label: 'All', statuses: null },
 ] as const satisfies readonly {

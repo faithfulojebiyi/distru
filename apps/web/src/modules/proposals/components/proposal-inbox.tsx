@@ -69,9 +69,13 @@ const EMPTY: Record<InboxTab, { title: string; hint: string }> = {
     title: 'Nothing executed yet',
     hint: 'Approved proposals appear here once the executor writes them to Distru.',
   },
+  denied: {
+    title: 'Nothing denied by policy',
+    hint: 'Proposals a policy rule refused (over the value cap, a disallowed action or recipient) close here before anyone has to review them.',
+  },
   closed: {
     title: 'No rejected or failed proposals',
-    hint: 'Proposals that were rejected, denied by policy or failed while writing show here.',
+    hint: 'Proposals an approver rejected, or that failed while writing, show here.',
   },
   all: {
     title: 'No proposals yet',
