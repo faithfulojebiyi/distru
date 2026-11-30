@@ -1,6 +1,7 @@
 // Puts the running local stack into a clean "ready to show" state, for a live demo:
 //
-//   1. clears demo activity (proposals, runs, traces, Slack and email records), keeping the seeded history
+//   1. clears demo activity (proposals, runs, traces, Copilot chats, Slack and email records), keeping the
+//      seeded history
 //   2. resets the Distru mock and the emulators to their seed data
 //   3. runs a restock for one warehouse and approves it, so there's an executed proposal with its audit trail
 //   4. has that vendor reply with a partial shipment, so the vendor-reply loop leaves a proposal waiting
@@ -10,6 +11,7 @@
 //
 //   bun run demo:reset            # all of the above
 //   bun run demo:reset --clean    # steps 1–2 only
+//   bun run demo:reset --chats    # only clear Copilot chats, keep everything else
 const AGENT = 'http://localhost:4111';
 const MOCK = 'http://localhost:4500';
 const EMU = 'http://localhost:4700';
@@ -17,6 +19,7 @@ const ORIGIN = 'http://localhost:3050';
 const FIRST = 'Oakland Warehouse';
 const SECOND = 'Los Angeles Distribution Center';
 const cleanOnly = process.argv.includes('--clean');
+const chatsOnly = process.argv.includes('--chats');
 
 type Json = Record<string, any>;
 const step = (msg: string) => console.log(`\x1b[2m›\x1b[0m ${msg}`);
@@ -40,16 +43,34 @@ for (const [name, url] of [['agent server', `${AGENT}/api/health`], ['Distru moc
 const envFile = await Bun.file(`${import.meta.dir}/../apps/agent/.env`).text().catch(() => '');
 const dbUrl = process.env.DATABASE_URL ?? /^DATABASE_URL=(.+)$/m.exec(envFile)?.[1]?.trim() ?? 'postgres://ops:ops@127.0.0.1:5482/ops';
 const sql = new Bun.SQL(dbUrl);
-step('clearing demo activity (keeping seeded history)');
+// Copilot chats and their memory, so old conversations (and any errors saved in them) don't show up.
+const CHAT_TABLES = ['mastra_messages', 'mastra_threads', 'mastra_thread_state', 'mastra_resources', 'mastra_observational_memory', 'mastra_memory_run_fences'];
+const RUN_TABLES = ['mastra_workflow_snapshot', 'mastra_workflow_runs', 'mastra_workflow_run_entries', 'mastra_workflow_run_owners', 'mastra_ai_spans'];
+// Only tables this Mastra version has: a failed DELETE would abort the whole transaction.
+const present = new Set(
+  (await sql`SELECT table_name FROM information_schema.tables WHERE table_schema = 'mastra'`).map((r: { table_name: string }) => r.table_name),
+);
+const clearMastra = async (tx: Bun.TransactionSQL, tables: string[]) => {
+  for (const table of tables.filter((t) => present.has(t))) await tx.unsafe(`DELETE FROM mastra.${table}`);
+};
+const chatCount = present.has('mastra_threads') ? (await sql`SELECT count(*)::int AS n FROM mastra.mastra_threads`)[0].n : 0;
+
+if (chatsOnly) {
+  step('clearing Copilot chats');
+  await sql.begin((tx) => clearMastra(tx, CHAT_TABLES));
+  await sql.close();
+  console.log(`  removed ${chatCount} chats\n\n✓ done. Reload http://localhost:3050`);
+  process.exit(0);
+}
+
+step('clearing demo activity and chats (keeping seeded history)');
 await sql.begin(async (tx) => {
   const gone = await tx`DELETE FROM proposal WHERE meta->>'seed' IS DISTINCT FROM 'history' RETURNING id`;
   await tx`DELETE FROM audit_event WHERE proposal_id IS NOT NULL AND proposal_id NOT IN (SELECT id FROM proposal)`;
   await tx`DELETE FROM slack_message WHERE proposal_id NOT IN (SELECT id FROM proposal)`;
   await tx`DELETE FROM email_sent`;
-  for (const table of ['mastra_workflow_snapshot', 'mastra_workflow_runs', 'mastra_workflow_run_entries', 'mastra_workflow_run_owners', 'mastra_ai_spans']) {
-    await tx.unsafe(`DELETE FROM mastra.${table}`).catch(() => {}); // not every Mastra version has every table
-  }
-  console.log(`  removed ${gone.length} proposals and their runs`);
+  await clearMastra(tx, [...CHAT_TABLES, ...RUN_TABLES]);
+  console.log(`  removed ${gone.length} proposals and their runs, and ${chatCount} chats`);
 });
 await sql.close();
 
