@@ -64,6 +64,7 @@ export const getUpdatePolicyRulesUrl = () => {
 }
 
 /**
+ * In demo mode (DEMO_MODE=1) the rules are read-only: 403 `demo_read_only`.
  * @summary Replace the policy rule set (approver only). Params are validated against each rule; changes are audited (policy.changed)
  */
 export const updatePolicyRules = async (updatePolicyRulesRequest: UpdatePolicyRulesRequest, options?: Parameters<typeof apiFetch>[1]): Promise<PolicyRuleList> => {

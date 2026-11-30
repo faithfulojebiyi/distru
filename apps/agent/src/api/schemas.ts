@@ -198,6 +198,8 @@ export const ProposalSummarySchema = z
     /** Set when this proposal undoes another one (`meta.undoOf.proposalId`). */
     undoOf: z.string().nullable(),
     workflowRunId: z.string().nullable(),
+    /** Seeded demo history (`meta.seed = 'history'`): a past decision created without an agent run. */
+    seeded: z.boolean(),
     createdAt: z.iso.datetime(),
     updatedAt: z.iso.datetime(),
   })

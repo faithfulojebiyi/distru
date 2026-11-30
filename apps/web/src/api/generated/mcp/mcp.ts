@@ -43,7 +43,7 @@ export const getCreateMcpTokenUrl = () => {
 }
 
 /**
- * Scopes ⊆ read / propose / approve (read implied). The client sends `Authorization: Bearer <token>` to /mcp and acts as `mcp-client:<id>` with exactly these scopes.
+ * Scopes ⊆ read / propose / approve (read implied). The client sends `Authorization: Bearer <token>` to /mcp and acts as `mcp-client:<id>` with exactly these scopes, on behalf of the approver who created it (separation of duties: neither can approve what the other proposed). In demo mode (DEMO_MODE=1) `approve` is refused with 403 `demo_restricted`.
  * @summary Create a per-client MCP token (approver only). The token is returned once
  */
 export const createMcpToken = async (createMcpTokenRequest: CreateMcpTokenRequest, options?: Parameters<typeof apiFetch>[1]): Promise<CreateMcpTokenResponse> => {

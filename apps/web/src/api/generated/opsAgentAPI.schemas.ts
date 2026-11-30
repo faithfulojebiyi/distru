@@ -158,6 +158,7 @@ export interface ProposalSummary {
   undoOf: string | null;
   /** @nullable */
   workflowRunId: string | null;
+  seeded: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -345,6 +346,7 @@ export interface ProposalDetail {
   undoOf: string | null;
   /** @nullable */
   workflowRunId: string | null;
+  seeded: boolean;
   createdAt: string;
   updatedAt: string;
   /** @nullable */

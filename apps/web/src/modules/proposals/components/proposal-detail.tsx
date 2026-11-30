@@ -415,6 +415,11 @@ const RecordPage = ({
             <MetaChip icon="integrations" data-meta="systems">
               {systems.length} system{systems.length === 1 ? '' : 's'} · {proposal.opCount} op{proposal.opCount === 1 ? '' : 's'}
             </MetaChip>
+            {proposal.seeded ? (
+              <MetaChip icon="clock" data-meta="seeded">
+                Seeded history · no agent run
+              </MetaChip>
+            ) : null}
             {proposal.workflowRunId ? (
               <Link to="/runs/$runId" params={{ runId: proposal.workflowRunId }}>
                 <MetaChip icon="workflow" data-meta="run">

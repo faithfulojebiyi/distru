@@ -46,12 +46,18 @@ const KIND_ICONS: Record<Principal['kind'], keyof typeof Icons> = {
 };
 
 /** Who proposed it: an agent, a person, or an MCP client such as Claude Code. */
-export const CreatedBy = ({ principal }: { principal: Principal }) => {
+/** Who proposed it; seeded demo history says so, since no agent run is behind it. */
+export const CreatedBy = ({ principal, seeded = false }: { principal: Principal; seeded?: boolean }) => {
   const Icon = Icons[KIND_ICONS[principal.kind]];
   return (
     <HStack gap="1.5" minW="0" color="text.muted" fontSize="1">
       <Icon size={12} flexShrink="0" />
       <Span truncate>{actorName(principal)}</Span>
+      {seeded ? (
+        <Span flexShrink="0" whiteSpace="nowrap" title="Seeded demo history from the past 8 weeks: made by the seed script through the harness, not by an agent run">
+          · seeded history
+        </Span>
+      ) : null}
     </HStack>
   );
 };
@@ -95,7 +101,7 @@ const RowTitle = ({ proposal }: { proposal: ProposalSummary }) => {
         {summary ?? opsSummary(proposal)}
       </Span>
       <Box w="1px" h="3" bg="border.subtle" flexShrink="0" />
-      <CreatedBy principal={proposal.createdBy} />
+      <CreatedBy principal={proposal.createdBy} seeded={proposal.seeded} />
     </HStack>
   </Flex>
   );
@@ -418,7 +424,7 @@ export const ProposalInbox = ({ tab }: { tab: InboxTab }) => {
                       <div className={t.muted}>{opsSummary(proposal)}</div>
                     </td>
                     <td className={t.td}>
-                      <CreatedBy principal={proposal.createdBy} />
+                      <CreatedBy principal={proposal.createdBy} seeded={proposal.seeded} />
                     </td>
                     <td className={t.td}>
                       <PolicyBadge outcome={proposal.policyOutcome} />

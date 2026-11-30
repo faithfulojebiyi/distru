@@ -38,6 +38,7 @@ const detail: ProposalDetail = {
   opSummaries: [],
   undoOf: null,
   workflowRunId: null,
+  seeded: false,
   createdAt: now,
   updatedAt: now,
   rationale: null,

@@ -44,6 +44,9 @@ function opSummaries(ops: readonly OpLite[], systems: OpSystemsLookup): Proposal
     .map((op) => ({ index: op.index, action: op.action, summary: op.summary, risk: op.risk, status: op.status, value: op.value, ...systems(op.action) }));
 }
 
+/** Demo history from `seed-history` (no agent run behind it). */
+const isSeeded = (meta: unknown) => typeof meta === 'object' && meta !== null && (meta as Record<string, unknown>).seed === 'history';
+
 function toSummary(row: ProposalRow, ops: OpLite[], systems: OpSystemsLookup): ProposalSummary {
   return {
     id: row.id,
@@ -60,6 +63,7 @@ function toSummary(row: ProposalRow, ops: OpLite[], systems: OpSystemsLookup): P
     opSummaries: opSummaries(ops, systems),
     undoOf: undoOfMeta(row.meta),
     workflowRunId: row.workflowRunId,
+    seeded: isSeeded(row.meta),
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
@@ -82,6 +86,7 @@ export function toProposalSummary(p: Proposal, systems: OpSystemsLookup = NO_SYS
     opSummaries: opSummaries(p.ops, systems),
     undoOf: undoOfMeta(p.meta),
     workflowRunId: typeof p.meta.workflowRunId === 'string' ? p.meta.workflowRunId : null,
+    seeded: isSeeded(p.meta),
     createdAt: p.createdAt,
     updatedAt: p.updatedAt,
   };
