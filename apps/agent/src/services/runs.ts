@@ -7,7 +7,7 @@ import type { RunDetail, RunStep, RunSummary } from '../api/schemas';
 import type { DB } from '../db/client';
 import { proposal } from '../db/schema';
 import type { RestockLauncher } from '../mastra/restock-launcher';
-import { isDecisionWorkflowId, RESTOCK_WORKFLOW_ID } from '../mastra/restock-launcher';
+import { DECISION_WORKFLOWS, isDecisionWorkflowId, RESTOCK_WORKFLOW_ID, type DecisionWorkflowId } from '../mastra/restock-launcher';
 import { AgentTraceEntrySchema, sumTrace, type AgentTraceEntry } from '../mastra/trace';
 import type { DecisionHook } from './proposals';
 
@@ -93,7 +93,7 @@ function stepResults(raw: WorkflowState['steps'], id: string): WorkflowStateSing
 }
 
 /** Workflow run state (Mastra storage) → timeline: steps in execution order, each with its agent calls. */
-export function toRunDetail(state: WorkflowState, link: ProposalLink | null): RunDetail {
+export function toRunDetail(state: WorkflowState, link: ProposalLink | null, workflowId: DecisionWorkflowId = RESTOCK_WORKFLOW_ID): RunDetail {
   const steps = state.steps ?? {};
   const all = new Map<string, AgentTraceEntry>();
   for (const id of Object.keys(steps)) {
@@ -134,7 +134,7 @@ export function toRunDetail(state: WorkflowState, link: ProposalLink | null): Ru
   const input = asRecord(state.payload) ?? asRecord(stepResults(steps, 'input')[0]?.output);
   return {
     runId: state.runId,
-    workflowId: RESTOCK_WORKFLOW_ID,
+    workflowId,
     status: runStatus(state.status),
     triggeredBy: typeof input?.triggeredBy === 'string' ? input.triggeredBy : null,
     createdAt: iso(state.createdAt) ?? new Date(0).toISOString(),
@@ -176,19 +176,32 @@ export interface RunsServiceDeps {
   proposalLinks: ProposalLinkLookup;
 }
 
+/** Every workflow whose runs are listed: the ones that end in a proposal (restock, vendor reply). */
+const RUN_WORKFLOWS = Object.keys(DECISION_WORKFLOWS) as DecisionWorkflowId[];
+
 /** Runs come from Mastra's workflow run storage; each is linked to the proposal it created. */
 export function createRunsService({ launcher, proposalLinks }: RunsServiceDeps): ApiServices['runs'] {
   return {
     async list({ limit }) {
-      const { runs } = await launcher.workflow().listWorkflowRuns({ perPage: limit, page: 0 });
-      const links = await proposalLinks(runs.map((r) => r.runId));
-      return runs.map((r): RunSummary => {
+      const perWorkflow = await Promise.all(
+        RUN_WORKFLOWS.map(async (workflowId) => {
+          const { runs } = await launcher.decisionWorkflow(workflowId).listWorkflowRuns({ perPage: limit, page: 0 });
+          return runs.map((run) => ({ run, workflowId }));
+        }),
+      );
+      const time = (d: Date | string | undefined) => Date.parse(iso(d) ?? '') || 0;
+      const runs = perWorkflow
+        .flat()
+        .sort((a, b) => time(b.run.createdAt) - time(a.run.createdAt))
+        .slice(0, limit);
+      const links = await proposalLinks(runs.map(({ run }) => run.runId));
+      return runs.map(({ run: r, workflowId }): RunSummary => {
         const snapshot = typeof r.snapshot === 'string' ? null : r.snapshot;
         const input = asRecord(snapshot?.context.input);
         const totals = totalsOf(Object.values(snapshot?.context ?? {}).map((step) => asRecord(step)?.output));
         return {
           runId: r.runId,
-          workflowId: RESTOCK_WORKFLOW_ID,
+          workflowId,
           status: runStatus(snapshot?.status ?? 'pending'),
           triggeredBy: typeof input?.triggeredBy === 'string' ? input.triggeredBy : null,
           createdAt: iso(r.createdAt) ?? new Date(0).toISOString(),
@@ -202,10 +215,13 @@ export function createRunsService({ launcher, proposalLinks }: RunsServiceDeps):
     },
 
     async get(runId) {
-      const state = await launcher.workflow().getWorkflowRunById(runId);
-      if (!state || state.isFromInMemory) return null;
-      const links = await proposalLinks([runId]);
-      return toRunDetail(state, links.get(runId) ?? null);
+      for (const workflowId of RUN_WORKFLOWS) {
+        const state = await launcher.decisionWorkflow(workflowId).getWorkflowRunById(runId);
+        if (!state || state.isFromInMemory) continue;
+        const links = await proposalLinks([runId]);
+        return toRunDetail(state, links.get(runId) ?? null, workflowId);
+      }
+      return null;
     },
 
     async start(input, user) {
