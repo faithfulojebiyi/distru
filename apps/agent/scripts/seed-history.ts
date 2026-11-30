@@ -9,14 +9,14 @@
  * The story it tells:
  * - Mojave Pre-Roll Co.: 5 restock POs; the approver trims quantities ~20% on 4 of them and moves the
  *   delivery date on the 5th.
- * - Golden State Edibles: a holiday-prep PO is denied by the $15,000 cap → the approver raises the cap
- *   to $25,000 (`policy.changed`) → the same PO is re-proposed and approved.
+ * - Golden State Edibles: a holiday-prep PO over the $25,000 cap is denied by policy, then re-proposed at a
+ *   size that fits and approved.
  * - Emerald Triangle Growers: a Wedding Cake restock is vetoed by compliance (failed pesticide panel),
  *   then a later PO is rejected: "vendor on hold pending lab results".
  * - Humboldt, Sierra, Coastal Cloud: approved as proposed.
  *
  * Every proposal has `meta.seed = 'history'`; ids are deterministic. Re-running is a no-op; `--reset`
- * removes the seeded proposals (+ their ops, approvals and audit events, and the seeded policy change)
+ * removes the seeded proposals (+ their ops, approvals and audit events, and the policy change older seeds made)
  * and creates them again with dates relative to now. `--dry-run` uses in-memory stores (no database).
  * Either way it ends by printing what @ops/context would learn (signalsFromAudit → ingestHarnessEvents
  * into an in-memory context store); wiring that into the app's context store is `learnFromHistory`.
@@ -110,13 +110,10 @@ function lastPrice(sku: string): number {
 }
 const ctx: DistruCtx = createDistruContext({ baseUrl: 'http://mock.local', token: 'mock-token', fetch: async (url, init) => mock.app.request(url, init) });
 
-// ── policy as it was: the cap was $15,000 until the revision ─────────────────────────────────
+// ── policy: the same default rules the app seeds, so history is judged by today's rules ────────
 
-const CAP_BEFORE = 15_000;
-const CAP_AFTER = 25_000;
-const policyAt = (cap: number): PolicyRuleConfig[] =>
-  DEFAULT_POLICY.map(({ description: _d, ...rule }) => (rule.key === 'max_total_value' ? { ...rule, params: { ...rule.params, max: cap } } : rule));
-const policy = { rules: policyAt(CAP_BEFORE), list: async () => policy.rules };
+const RULES: PolicyRuleConfig[] = DEFAULT_POLICY.map(({ description: _d, ...rule }) => rule);
+const policy = { list: async () => RULES };
 
 // ── the script of events ─────────────────────────────────────────────────────────────────────
 
@@ -136,14 +133,21 @@ interface Step {
     | { kind: 'approve_edited'; reason: string; lines?: Line[]; delivery?: string }
     | { kind: 'reject'; by: 'approver' | 'compliance'; reason: string }
     | { kind: 'denied' };
-  /** raise the cap right after this step */
-  thenRaiseCap?: { days: number; hour: number };
 }
 
 const isoDate = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 const deliveryIn = (days: number, lead: number) => isoDate(at(days - lead, 12));
 
 const MPR = 'Mojave Pre-Roll Co.';
+/** The first holiday draft: about $27.7k, over the $25,000 cap. */
+const GSE_HOLIDAY_FULL: Line[] = [
+  ['EDB-GUM-WM', 1500],
+  ['EDB-GUM-SB', 816],
+  ['EDB-CHO-DK', 504],
+  ['EDB-BEV-LEM', 1032],
+  ['EDB-GUM-SLP', 336],
+];
+/** Re-proposed at a size that fits the cap (about $19.5k). */
 const GSE_HOLIDAY: Line[] = [
   ['EDB-GUM-WM', 1056],
   ['EDB-GUM-SB', 576],
@@ -179,15 +183,14 @@ const STEPS: Step[] = [
   },
   {
     days: 40, hour: 16, vendor: 'Golden State Edibles', lag: 0,
-    lines: GSE_HOLIDAY,
+    lines: GSE_HOLIDAY_FULL,
     title: 'Holiday stock-up: Golden State edibles', rationale: 'Edibles demand rose ~25% in December last year; 21-day lead time means ordering now.',
     decision: { kind: 'denied' },
-    thenRaiseCap: { days: 39, hour: 17 },
   },
   {
     days: 39, hour: 18, vendor: 'Golden State Edibles', lag: 1,
     lines: GSE_HOLIDAY,
-    title: 'Holiday stock-up: Golden State edibles', rationale: 'Re-proposed after the PO cap was raised to $25,000 for holiday volume.',
+    title: 'Holiday stock-up: Golden State edibles', rationale: 'Re-proposed about 30% smaller so it fits the $25,000 PO cap; the rest can follow in January.',
     decision: { kind: 'approve' },
   },
   {
@@ -374,18 +377,6 @@ async function seed(s: Stores): Promise<void> {
         await harness.decide({ ctx, principal: s.approver, proposalId: p.id, decision: 'approve', ...(d.kind === 'approve_edited' ? { reason: d.reason } : {}), ...(edits ? { edits } : {}) });
         await markExecuted(s, p.id, clock);
       }
-    }
-    if (step.thenRaiseCap) {
-      const before = policy.rules.find((r) => r.key === 'max_total_value')!;
-      policy.rules = policyAt(CAP_AFTER);
-      const after = policy.rules.find((r) => r.key === 'max_total_value')!;
-      const event: AuditEventInput = {
-        type: 'policy.changed',
-        actor: s.approver,
-        proposalId: null,
-        data: { key: 'max_total_value', before: { params: before.params, enabled: before.enabled ?? true }, after: { params: after.params, enabled: after.enabled ?? true } },
-      };
-      await s.audit.append(AuditEventSchema.parse({ ...event, id: POLICY_EVENT_ID, at: new Date(at(step.thenRaiseCap.days, step.thenRaiseCap.hour, 42)).toISOString() }));
     }
   }
 }
