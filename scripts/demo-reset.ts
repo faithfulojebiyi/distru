@@ -1,7 +1,7 @@
 // Puts the running local stack into a clean "ready to show" state, for a live demo:
 //
-//   1. clears demo activity (proposals, runs, traces, Copilot chats, Slack and email records), keeping the
-//      seeded history
+//   1. clears demo activity (proposals, runs, traces, Copilot chats, learned memories, Slack and email
+//      records), keeping the seeded history
 //   2. resets the Distru mock and the emulators to their seed data
 //   3. runs a restock for one warehouse and approves it, so there's an executed proposal with its audit trail
 //   4. has that vendor reply with a partial shipment, so the vendor-reply loop leaves a proposal waiting
@@ -37,6 +37,24 @@ async function up(url: string) {
     return false;
   }
 }
+// One reset at a time: two at once start duplicate runs and wipe each other's data.
+const LOCK = `${import.meta.dir}/../node_modules/.cache/demo-reset.lock`;
+const holder = Number(await Bun.file(LOCK).text().catch(() => '0'));
+const alive = (pid: number) => {
+  try {
+    return pid > 0 && process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+};
+if (alive(holder)) fail(`another demo:reset is already running (pid ${holder}). Wait for it, or stop it first.`);
+await Bun.write(LOCK, String(process.pid));
+process.on('exit', () => {
+  try {
+    require('node:fs').unlinkSync(LOCK);
+  } catch {}
+});
+
 for (const [name, url] of [['agent server', `${AGENT}/api/health`], ['Distru mock', `${MOCK}/__mock/state`], ['emulators', `${EMU}/__emu/state`]]) {
   if (!(await up(url))) fail(`${name} isn't reachable at ${url}. Start the stack with \`bun run dev\` first.`);
 }
@@ -67,12 +85,17 @@ if (chatsOnly) {
 
 step('clearing demo activity and chats (keeping seeded history)');
 await sql.begin(async (tx) => {
-  const gone = await tx`DELETE FROM proposal WHERE meta->>'seed' IS DISTINCT FROM 'history' RETURNING id`;
+  const [{ n: gone }] = await tx`SELECT count(*)::int AS n FROM proposal WHERE meta->>'seed' IS DISTINCT FROM 'history'`;
+  await tx`DELETE FROM proposal WHERE meta->>'seed' IS DISTINCT FROM 'history'`;
   await tx`DELETE FROM audit_event WHERE proposal_id IS NOT NULL AND proposal_id NOT IN (SELECT id FROM proposal)`;
   await tx`DELETE FROM slack_message WHERE proposal_id NOT IN (SELECT id FROM proposal)`;
   await tx`DELETE FROM email_sent`;
   await clearMastra(tx, [...CHAT_TABLES, ...RUN_TABLES]);
-  console.log(`  removed ${gone.length} proposals and their runs, and ${chatCount} chats`);
+  // Learned memories and the harness signals behind them; they're re-learned from the seeded history below,
+  // so practice runs don't leak into what the agents "remember". Memories people added by hand stay.
+  await tx`DELETE FROM context.memories WHERE origin = 'learned'`;
+  await tx`DELETE FROM context.harness_signals`;
+  console.log(`  removed ${gone} proposals and their runs, and ${chatCount} chats`);
 });
 await sql.close();
 
@@ -82,6 +105,18 @@ for (const url of [`${MOCK}/__mock/reset`, `${EMU}/__emu/reset`]) {
   const res = await fetch(url, { method: 'POST' });
   if (!res.ok) fail(`POST ${url} → ${res.status}`);
 }
+// The context layer re-syncs from the fresh mock and re-learns memories from the (now history-only) audit.
+step('re-learning memories from the seeded history');
+const sync = Bun.spawnSync(['bun', 'run', 'context:sync'], { cwd: `${import.meta.dir}/../apps/agent`, env: { ...process.env, DATABASE_URL: dbUrl } });
+if (!sync.success) fail(`context sync failed:\n${sync.stderr.toString().slice(-800)}`);
+const memories = await (async () => {
+  const db = new Bun.SQL(dbUrl);
+  const [row] = await db`SELECT count(*)::int AS n FROM context.memories WHERE status = 'active'`;
+  await db.close();
+  return row?.n ?? 0;
+})();
+console.log(`  ${memories} memories learned`);
+
 if (cleanOnly) {
   console.log('\n✓ clean. Open http://localhost:3050');
   process.exit(0);
